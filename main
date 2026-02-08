@@ -1,0 +1,120 @@
+#include <Adafruit_GFX.h>
+#include <Adafruit_PCD8544.h>
+#include <Keypad.h>
+#include <SPI.h>
+#include "tinyexpr.h"  // Include TinyExpr library
+
+const byte ROWS = 4;
+const byte COLS = 4;
+
+char keys[ROWS][COLS] = {
+  {'1','2','3','+'},
+  {'4','5','6','-'},
+  {'7','8','9','*'},  
+  {'#','0','=','/'}
+};
+
+byte rowPins[ROWS] = {D2, D3, D13, A0};
+byte colPins[COLS] = {D7, D6, D5, D4};
+
+Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
+Adafruit_PCD8544 display = Adafruit_PCD8544(D8, D9, D10, D12, D11);
+
+char inputBuffer[32];
+int bufferIndex = 0;
+
+void setup() {
+  display.begin();
+  display.setContrast(50);
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(BLACK);
+  display.setCursor(0, 0);
+  display.println("Calculator is ready");
+  display.display();
+  delay(1000);
+}
+
+bool isDivisionByZero(const char* expr) {
+  for (int i = 0; expr[i] != '\0'; i++) {
+    if (expr[i] == '/' && expr[i + 1] == '0' && (expr[i + 2] == '\0' || expr[i + 2] == ' ')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+double evaluateExpression(const char* expr) {
+  if (isDivisionByZero(expr)) {
+    return NAN;  // Mark as invalid
+  }
+  
+  int error;
+  double result = te_interp(expr, &error);
+  return error ? NAN : result;  
+}
+
+// Function to display both the expression and result, ensuring "Invalid" or "Error!" shows correctly
+void printExpressionAndResult(const char* expr, double result, bool showResult, bool isInvalid) {
+  display.clearDisplay();
+  display.drawRoundRect(0, 0, 83, 47, 5, BLACK);
+  display.setCursor(5, 5);
+
+  if (isInvalid) {  // Show "Invalid" case
+    display.println("Invalid");
+  } else if (strcmp(expr, "Error!") == 0) {  // Ensure "Error!" is displayed correctly
+    display.println("Error!");
+  } else {
+    display.println(expr);  // Display the expression
+    if (showResult) {
+      display.println("=");
+
+      char outputStr[32];
+      dtostrf(result, 6, 2, outputStr);  // Convert double to string
+      display.println(outputStr);
+    }
+  }
+
+  display.display();
+}
+
+void loop() {
+  char key = keypad.getKey();
+  
+  if (key != NO_KEY) {
+    if ((key >= '0' && key <= '9') || key == '+' || key == '-' || key == '*' || key == '/') {
+      if (bufferIndex < sizeof(inputBuffer) - 1) {
+        inputBuffer[bufferIndex++] = key;
+        inputBuffer[bufferIndex] = '\0';
+        printExpressionAndResult(inputBuffer, NAN, false, false);  // Display expression alone while typing
+      }
+    } else if (key == '=') {
+      inputBuffer[bufferIndex] = '\0';
+
+      if (isDivisionByZero(inputBuffer)) {  // Division by zero detected
+        printExpressionAndResult("Invalid", NAN, false, true);  // Show only "Invalid"
+      } else {
+        int error = 0;
+        double result = te_interp(inputBuffer, &error);
+
+        if (error == 0) {
+          printExpressionAndResult(inputBuffer, result, true, false);  // Show expression and result
+        } else {
+          printExpressionAndResult("Error!", NAN, false, false);  // Ensure only "Error!" appears
+        }
+      }
+
+      bufferIndex = 0;
+    } else if (key == '#') {  // Properly clear the screen
+      bufferIndex = 0;
+      inputBuffer[0] = '\0';  // Fully reset buffer
+      display.clearDisplay();
+      display.drawRoundRect(0, 0, 83, 47, 5, BLACK);
+      display.setCursor(5, 5);
+      display.println("Cleared");
+      display.display();
+    }
+
+    delay(300);
+  }
+}
